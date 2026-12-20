@@ -146,6 +146,7 @@ class AuthAndActionsCounterTest(TestCase):
             data={"token": str(self.tenant.token)},
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Token {user_token}",
+            HTTP_REFERER="https://example.com/campaign",
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"success": "ok"})
@@ -153,6 +154,8 @@ class AuthAndActionsCounterTest(TestCase):
         counter = models.ActionCounter.objects.first()
         self.assertEqual(counter.action, self.action)
         self.assertEqual(counter.user, registered_user)
+        session = models.Session.objects.get(action_counter=counter)
+        self.assertEqual(session.referer, "https://example.com/campaign")
 
     def test_action_hit_unauthenticated(self):
         url = f"/api/actions/{self.action.pk}/hit/"

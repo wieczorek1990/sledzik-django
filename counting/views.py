@@ -169,7 +169,13 @@ class ActionsCounterView(views.APIView):
                 status=401, data={"failure": "invalid authorization"}
             )
 
-        models.ActionCounter.objects.create(action=action, user=request.user)
+        action_counter = models.ActionCounter.objects.create(
+            action=action, user=request.user
+        )
+        models.Session.objects.create(
+            action_counter=action_counter,
+            referer=request.META.get("HTTP_REFERER", ""),
+        )
 
         return response.Response({"success": "ok"})
 

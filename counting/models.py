@@ -67,3 +67,9 @@ class ActionCounter(models.Model):
             models.Index(fields=["user", "created"], name="idx_user_created"),
             models.Index(fields=["created"], name="idx_created"),
         ]
+
+class Session(models.Model):
+    action_counter = models.ForeignKey(
+        ActionCounter, on_delete=models.CASCADE, related_name="sessions"
+    )
+    referer = models.TextField(blank=True, default="")
