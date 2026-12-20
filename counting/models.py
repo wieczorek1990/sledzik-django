@@ -3,6 +3,8 @@ import uuid
 from django.conf import settings
 from django.db import models
 
+INVALID_SESSION_KEY = uuid.UUID(int=0)
+
 
 class Tenant(models.Model):
     name = models.CharField(max_length=255, unique=True)
@@ -73,9 +75,24 @@ class ActionCounter(models.Model):
             models.Index(fields=["created"], name="idx_created"),
         ]
 
+
 class Session(models.Model):
     key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     referer = models.TextField(blank=True, default="")
 
     def __str__(self) -> str:
         return str(self.key)
+
+
+class InvalidSession(Session):
+    @classmethod
+    def get_instance(cls):
+        session, _ = Session.objects.get_or_create(
+            key=INVALID_SESSION_KEY,
+            defaults={"referer": ""},
+        )
+        invalid_session, _ = cls.objects.get_or_create(
+            session_ptr=session,
+            defaults={"key": session.key, "referer": session.referer},
+        )
+        return invalid_session

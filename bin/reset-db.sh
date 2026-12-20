@@ -2,4 +2,4 @@
 # Resets the database.
 
 . ./.venv/bin/activate
-./manage.py reset_db --noinput
+./.venv/bin/python ./manage.py reset_db --noinput

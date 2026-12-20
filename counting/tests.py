@@ -179,6 +179,7 @@ class AuthAndActionsCounterTest(TestCase):
         session = models.Session.objects.get(action_counters=counter)
         self.assertEqual(str(session.key), session_key)
         self.assertEqual(session.referer, "https://example.com/campaign")
+        self.assertFalse(models.InvalidSession.objects.filter(pk=session.pk).exists())
 
         subsequent_response = self.client.post(
             url,
@@ -190,10 +191,28 @@ class AuthAndActionsCounterTest(TestCase):
         self.assertEqual(subsequent_response.status_code, 200)
         self.assertEqual(subsequent_response.json()["session"], session_key)
         self.assertEqual(models.ActionCounter.objects.count(), 2)
-        self.assertEqual(models.Session.objects.count(), 1)
+        self.assertEqual(models.Session.objects.count(), 2)
         self.assertEqual(session.action_counters.count(), 2)
         session.refresh_from_db()
         self.assertEqual(session.referer, "https://example.com/campaign")
+
+    def test_invalid_session_keys_use_reserved_invalid_session(self):
+        url = f"/api/actions/{self.action.pk}/hit/"
+        for session_key in ["not-a-uuid", str(uuid.uuid4())]:
+            with self.subTest(session_key=session_key):
+                response = self.client.post(
+                    url,
+                    data={"token": str(self.tenant.token), "session": session_key},
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION=f"Token {self.token.key}",
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(
+                    response.json()["session"], str(models.INVALID_SESSION_KEY)
+                )
+
+        invalid_session = models.InvalidSession.objects.get()
+        self.assertEqual(invalid_session.action_counters.count(), 2)
 
     def test_action_hit_unauthenticated(self):
         url = f"/api/actions/{self.action.pk}/hit/"
