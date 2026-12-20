@@ -73,3 +73,6 @@ class Session(models.Model):
         ActionCounter, on_delete=models.CASCADE, related_name="sessions"
     )
     referer = models.TextField(blank=True, default="")
+
+    def __str__(self) -> str:
+        return f"{self.action_counter.action.name}"
