@@ -19,7 +19,7 @@
       <excludeFolder url="file://$MODULE_DIR$/activate" />
       <excludeFolder url="file://$MODULE_DIR$/mkcert" />
     </content>
-    <orderEntry type="jdk" jdkName="~/Software/sledzik-django/.venv" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="~/Software/Soiree/sledzik-django/.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
   <component name="PyDocumentationSettings">
