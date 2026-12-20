@@ -13,7 +13,6 @@ ALLOWED_HOSTS = [
     "127.0.0.1",
     "localhost",
     "sledzik.soiree.tech",
-    "proud-amazingly-filly.ngrok-free.app",
 ]
 CSRF_TRUSTED_ORIGINS = [
     "https://sledzik.soiree.tech",

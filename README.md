@@ -103,11 +103,3 @@ http://sledzik.soiree.tech/sample/
 http://sledzik.soiree.tech/extension/
 http://sledzik.soiree.tech/
 ```
-
-On `ngrok` domains configured:
-```
-https://proud-amazingly-filly.ngrok-free.app/admin/
-https://proud-amazingly-filly.ngrok-free.app/sample/
-https://proud-amazingly-filly.ngrok-free.app/extension/
-https://proud-amazingly-filly.ngrok-free.app/
-```
