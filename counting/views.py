@@ -169,15 +169,27 @@ class ActionsCounterView(views.APIView):
                 status=401, data={"failure": "invalid authorization"}
             )
 
-        action_counter = models.ActionCounter.objects.create(
-            action=action, user=request.user
-        )
-        models.Session.objects.create(
-            action_counter=action_counter,
-            referer=request.META.get("HTTP_REFERER", ""),
+        session_key = request.data.get("session")
+        try:
+            session_key = uuid.UUID(str(session_key).strip())
+        except (ValueError, AttributeError):
+            session_key = None
+
+        session = None
+        if session_key:
+            session = models.Session.objects.filter(
+                key=session_key, action_counters__user=request.user
+            ).first()
+        if session is None:
+            session = models.Session.objects.create(
+                referer=request.META.get("HTTP_REFERER", "")
+            )
+
+        models.ActionCounter.objects.create(
+            action=action, user=request.user, session=session
         )
 
-        return response.Response({"success": "ok"})
+        return response.Response({"success": "ok", "session": str(session.key)})
 
 
 class CurrentUserView(views.APIView):

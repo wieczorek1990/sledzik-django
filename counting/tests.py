@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.test import Client, TestCase
 from django.urls import reverse
 from rest_framework.authtoken.models import Token
@@ -11,6 +12,13 @@ from counting import models
 from counting.serializers import ActionCounterSerializer
 
 User = get_user_model()
+
+
+def create_action_counter(*, action, user):
+    session = models.Session.objects.create()
+    return models.ActionCounter.objects.create(
+        action=action, user=user, session=session
+    )
 
 
 class AuthAndActionsCounterTest(TestCase):
@@ -34,6 +42,13 @@ class AuthAndActionsCounterTest(TestCase):
         )
         self.action = models.Action.objects.create(name="ready", funnel=self.funnel)
 
+    def test_action_counter_requires_session(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                models.ActionCounter.objects.create(
+                    action=self.action, user=self.user
+                )
+
     def test_api_auth_success(self):
         response = self.client.post(
             "/api/auth/",
@@ -46,7 +61,7 @@ class AuthAndActionsCounterTest(TestCase):
     def test_counter_preserves_created_timestamp(self):
         timestamp = datetime(2026, 10, 30, 12, microsecond=123456, tzinfo=UTC)
         with patch("django.utils.timezone.now", return_value=timestamp):
-            counter = models.ActionCounter.objects.create(
+            counter = create_action_counter(
                 action=self.action, user=self.user
             )
         counter.refresh_from_db()
@@ -60,7 +75,13 @@ class AuthAndActionsCounterTest(TestCase):
         timestamp = datetime(2026, 10, 30, 12, microsecond=123456, tzinfo=UTC)
         with patch("django.utils.timezone.now", return_value=timestamp):
             models.ActionCounter.objects.bulk_create(
-                [models.ActionCounter(action=self.action, user=self.user)]
+                [
+                    models.ActionCounter(
+                        action=self.action,
+                        user=self.user,
+                        session=models.Session.objects.create(),
+                    )
+                ]
             )
         self.assertEqual(models.ActionCounter.objects.get().created, timestamp)
 
@@ -149,12 +170,29 @@ class AuthAndActionsCounterTest(TestCase):
             HTTP_REFERER="https://example.com/campaign",
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"success": "ok"})
+        self.assertEqual(response.json()["success"], "ok")
+        session_key = response.json()["session"]
         self.assertEqual(models.ActionCounter.objects.count(), 1)
         counter = models.ActionCounter.objects.first()
         self.assertEqual(counter.action, self.action)
         self.assertEqual(counter.user, registered_user)
-        session = models.Session.objects.get(action_counter=counter)
+        session = models.Session.objects.get(action_counters=counter)
+        self.assertEqual(str(session.key), session_key)
+        self.assertEqual(session.referer, "https://example.com/campaign")
+
+        subsequent_response = self.client.post(
+            url,
+            data={"token": str(self.tenant.token), "session": session_key},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Token {user_token}",
+            HTTP_REFERER="https://example.com/another-page",
+        )
+        self.assertEqual(subsequent_response.status_code, 200)
+        self.assertEqual(subsequent_response.json()["session"], session_key)
+        self.assertEqual(models.ActionCounter.objects.count(), 2)
+        self.assertEqual(models.Session.objects.count(), 1)
+        self.assertEqual(session.action_counters.count(), 2)
+        session.refresh_from_db()
         self.assertEqual(session.referer, "https://example.com/campaign")
 
     def test_action_hit_unauthenticated(self):
@@ -302,7 +340,7 @@ class AuthAndActionsCounterTest(TestCase):
                     HTTP_AUTHORIZATION=f"Token {self.token.key}",
                 )
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json(), {"success": "ok"})
+                self.assertEqual(response.json()["success"], "ok")
         self.assertEqual(models.ActionCounter.objects.count(), 2)
         counter = models.ActionCounter.objects.first()
         self.assertEqual(counter.action, self.action)
@@ -339,7 +377,7 @@ class AuthAndActionsCounterTest(TestCase):
         self.assertEqual(
             response["Access-Control-Allow-Origin"], "https://sample.example.com"
         )
-        self.assertEqual(response.json(), {"success": "ok"})
+        self.assertEqual(response.json()["success"], "ok")
 
     def test_sample_and_extension_views(self):
         resp_sample = self.client.get("/sample/")
@@ -436,9 +474,9 @@ class AuthAndActionsCounterTest(TestCase):
 
     def test_funnel_statistics_with_time_series(self):
         action2 = models.Action.objects.create(name="email", funnel=self.funnel)
-        models.ActionCounter.objects.create(action=self.action, user=self.user)
-        models.ActionCounter.objects.create(action=self.action, user=self.user)
-        models.ActionCounter.objects.create(action=action2, user=self.user)
+        create_action_counter(action=self.action, user=self.user)
+        create_action_counter(action=self.action, user=self.user)
+        create_action_counter(action=action2, user=self.user)
 
         url = f"/api/funnels/{self.funnel.pk}/statistics/?granularity=day"
         response = self.client.get(
@@ -468,7 +506,7 @@ class AuthAndActionsCounterTest(TestCase):
         for microsecond in [123456, 123457]:
             timestamp = datetime(2026, 10, 30, 12, microsecond=microsecond, tzinfo=UTC)
             with patch("django.utils.timezone.now", return_value=timestamp):
-                models.ActionCounter.objects.create(action=self.action, user=self.user)
+                create_action_counter(action=self.action, user=self.user)
         response = self.client.get(
             f"/api/funnels/{self.funnel.pk}/statistics/?granularity=created",
             HTTP_AUTHORIZATION=f"Token {self.token.key}",
@@ -500,7 +538,7 @@ class AuthAndActionsCounterTest(TestCase):
             (action2, datetime(2026, 10, 30, 12, tzinfo=UTC)),
         ]
         for action, created in samples:
-            counter = models.ActionCounter.objects.create(action=action, user=self.user)
+            counter = create_action_counter(action=action, user=self.user)
             models.ActionCounter.objects.filter(pk=counter.pk).update(created=created)
 
         url = f"/api/funnels/{self.funnel.pk}/statistics/"
@@ -565,9 +603,7 @@ class AuthAndActionsCounterTest(TestCase):
             datetime(2026, 1, 31, 23, 59, 59, tzinfo=UTC),
             datetime(2026, 2, 1, tzinfo=UTC),
         ]:
-            counter = models.ActionCounter.objects.create(
-                action=self.action, user=self.user
-            )
+            counter = create_action_counter(action=self.action, user=self.user)
             models.ActionCounter.objects.filter(pk=counter.pk).update(created=created)
         for granularity, expected in [
             ("year", [("2025-01-01", 1), ("2026-01-01", 3)]),
@@ -614,9 +650,7 @@ class AuthAndActionsCounterTest(TestCase):
                 models.ActionCounter.objects.all().delete()
                 end = start + timedelta(seconds=seconds)
                 for created in [start, end - timedelta(microseconds=1), end]:
-                    counter = models.ActionCounter.objects.create(
-                        action=self.action, user=self.user
-                    )
+                    counter = create_action_counter(action=self.action, user=self.user)
                     models.ActionCounter.objects.filter(pk=counter.pk).update(
                         created=created
                     )
@@ -644,11 +678,11 @@ class AuthAndActionsCounterTest(TestCase):
             (other_user, action2, start + timedelta(seconds=3)),
             (self.user, self.action, start + timedelta(minutes=1)),
         ]:
-            counter = models.ActionCounter.objects.create(action=action, user=user)
+            counter = create_action_counter(action=action, user=user)
             models.ActionCounter.objects.filter(pk=counter.pk).update(created=created)
         other_funnel = models.Funnel.objects.create(name="Other", project=self.project)
         other_action = models.Action.objects.create(name="other", funnel=other_funnel)
-        other_counter = models.ActionCounter.objects.create(
+        other_counter = create_action_counter(
             action=other_action, user=self.staff_user
         )
         models.ActionCounter.objects.filter(pk=other_counter.pk).update(created=start)
@@ -740,9 +774,7 @@ class AuthAndActionsCounterTest(TestCase):
 
     def test_shared_owners_can_access_resources_without_duplicating_counts(self):
         self.tenant.owners.add(self.staff_user)
-        counter = models.ActionCounter.objects.create(
-            action=self.action, user=self.user
-        )
+        counter = create_action_counter(action=self.action, user=self.user)
         for user in [self.user, self.staff_user]:
             token, _ = Token.objects.get_or_create(user=user)
             headers = {"HTTP_AUTHORIZATION": f"Token {token.key}"}
@@ -813,15 +845,15 @@ class AuthAndActionsCounterTest(TestCase):
 
     def test_global_visits_counts_all_owned_tenants_once(self):
         self.tenant.owners.add(self.staff_user)
-        models.ActionCounter.objects.create(action=self.action, user=self.user)
-        models.ActionCounter.objects.create(action=self.action, user=self.user)
+        create_action_counter(action=self.action, user=self.user)
+        create_action_counter(action=self.action, user=self.user)
         for name, owner in [("Owned", self.user), ("Unrelated", self.staff_user)]:
             tenant = models.Tenant.objects.create(name=name)
             tenant.owners.add(owner)
             project = models.Project.objects.create(name=name, tenant=tenant)
             funnel = models.Funnel.objects.create(name=name, project=project)
             action = models.Action.objects.create(name=name, funnel=funnel)
-            models.ActionCounter.objects.create(action=action, user=self.user)
+            create_action_counter(action=action, user=self.user)
         result = self.client.get(
             reverse("global-visits"), HTTP_AUTHORIZATION=f"Token {self.token.key}"
         )
@@ -841,7 +873,7 @@ class AuthAndActionsCounterTest(TestCase):
         self.action.save()
         first = models.Action.objects.create(name="10", funnel=self.funnel, order=10)
         second = models.Action.objects.create(name="2", funnel=self.funnel, order=10)
-        models.ActionCounter.objects.create(action=self.action, user=self.user)
+        create_action_counter(action=self.action, user=self.user)
         expected = [first.pk, second.pk, self.action.pk]
         self.assertEqual(
             list(self.funnel.action_set.values_list("pk", flat=True)), expected

@@ -106,16 +106,19 @@ For multiple simultaneous first hits, share one authorization promise, as
 | Method | Behavior |
 | --- | --- |
 | `getUrl(actionId)` | Builds the action's hit URL on the origin that served `/extension/`. |
-| `registerAnonymous()` | Creates an anonymous user session on the server, saves the returned token, and returns the registration JSON payload. |
+| `registerAnonymous()` | Creates an anonymous user on the server, saves the returned auth token, and returns the registration JSON payload. |
 | `setAuthToken(token)` | Sets the in-memory user token and saves it in localStorage. Pass `null` to clear it. |
 | `getAuthToken()` | Returns the in-memory token, falling back to localStorage. |
-| `hit(url, tenantToken, callback?, userAuthToken?)` | Posts a hit and returns a promise resolving to a Fetch `Response`. If no auth token is currently set, automatically registers anonymously first. |
+| `getSessionKey()` | Returns the current browser-tab session key, falling back to sessionStorage. |
+| `hit(url, tenantToken, callback?, userAuthToken?)` | Posts a hit and returns a promise resolving to a Fetch `Response`. If no auth token is currently set, automatically registers anonymously first; it reuses one server session for later hits in the same tab. |
 
 `hit` chooses the explicit `userAuthToken` argument first, then the stored token.
 The optional callback receives the response. An empty tenant token rejects the
 promise and calls the callback with an error object. Network failures reject the
 promise; HTTP failures such as 401 still resolve, so always check `response.ok`.
-A successful hit returns `{"success":"ok"}`.
+A successful hit returns `{"success":"ok","session":"<uuid>"}`. Send that
+`session` value with later hits to keep them in the same server session; the
+tracker client does this automatically.
 
 ## Load actions by tenant token
 
@@ -144,10 +147,17 @@ requires a user auth token and a tenant token matching that action's tenant.
 | `authorization` | User auth token, managed by the extension |
 | `śledzik.sample.tenantToken` | Tenant token, managed by the sample |
 
+The extension stores its server session key in `sessionStorage` under
+`śledzik.session`. This groups subsequent hits in the same tab and keeps the
+first hit's referer on the shared `Session` record. The key is scoped to the
+authenticated user; an unknown key or one owned by another user starts a new
+session.
+
 Storage belongs to the page's origin. If storage is unavailable, the extension
-keeps the user token in memory and the sample uses the entered tenant token for
-the current page. Logout clears the local user token; it does not revoke the
-server-side token. The dashboard also uses `authorization` on the same origin.
+keeps the user token and session key in memory and the sample uses the entered
+tenant token for the current page. Logout clears the local user token and the
+active browser-session key; it does not revoke the server-side token. The
+dashboard also uses `authorization` on the same origin.
 
 Unique-viewer statistics count distinct user IDs per time window. Reusing the
 saved user token preserves that identity; a new browser, cleared storage, or a

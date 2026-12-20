@@ -55,6 +55,11 @@ class ActionCounter(models.Model):
         on_delete=models.CASCADE,
         related_name="action_counters",
     )
+    session = models.ForeignKey(
+        "Session",
+        on_delete=models.CASCADE,
+        related_name="action_counters",
+    )
     created = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:
@@ -69,10 +74,8 @@ class ActionCounter(models.Model):
         ]
 
 class Session(models.Model):
-    action_counter = models.ForeignKey(
-        ActionCounter, on_delete=models.CASCADE, related_name="sessions"
-    )
+    key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     referer = models.TextField(blank=True, default="")
 
     def __str__(self) -> str:
-        return f"{self.action_counter.action.name}"
+        return str(self.key)
