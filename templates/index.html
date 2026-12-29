@@ -52,40 +52,6 @@
 
 <div id="chart-section" style="display: none;">
     <hr class="chart-divider">
-    <div id="chart-controls" style="margin-bottom: 12px;">
-        <span style="font-weight: bold; margin-right: 8px;">Chart view:</span>
-        <label style="cursor: pointer; margin-right: 16px;">
-            <input type="radio" name="chart-type" value="timeseries" checked>
-            Action Counters Over Time
-        </label>
-        <label style="cursor: pointer; margin-right: 16px;">
-            <input type="radio" name="chart-type" value="viewers">
-            Unique Viewers Over Time
-        </label>
-        <label style="cursor: pointer;">
-            <input type="radio" name="chart-type" value="funnel">
-            Funnel
-        </label>
-    </div>
-
-    <span id="time-window-control">
-    <label for="time-window">Time window:</label>
-    <select id="time-window">
-        <option value="year">Year</option>
-        <option value="month">Month</option>
-        <option value="day">Day</option>
-        <option value="hour">Hour</option>
-        <option value="30min">30 minutes</option>
-        <option value="15min">15 minutes</option>
-        <option value="5min">5 minutes</option>
-        <option value="1min" selected>1 minute</option>
-        <option value="12sec">12 seconds</option>
-    </select>
-    </span>
-    <span id="action-control">
-        <label for="chart-action">Action:</label>
-        <select id="chart-action" aria-label="Chart action"></select>
-    </span>
     <p id="chart-error" hidden></p>
     <div id="chart"></div>
 </div><br/>
@@ -97,15 +63,6 @@
 $(document).ready(function () {
 
     const $message = $('#auth-message');
-    const chartViewStorageKey = 'śledzik.chartView';
-    const $chartTypes = $('input[name="chart-type"]');
-    try {
-        const savedView = window.localStorage.getItem(chartViewStorageKey);
-        $chartTypes.filter(function () { return this.value === savedView; }).prop('checked', true);
-    } catch (error) {
-        // Use the default view when browser storage is unavailable.
-    }
-
     // Increments on every login/logout; responses from an older
     // generation are discarded so stale fetches can't touch the DOM.
     let sessionGen = 0;
@@ -207,7 +164,7 @@ $(document).ready(function () {
         });
     }
 
-    // ---- Chart ----------------------------------------------------------
+    // ---- Funnel chart ---------------------------------------------------
 
     let currentStats = null;
     let statisticsRequest = 0;
@@ -259,17 +216,8 @@ $(document).ready(function () {
     };
 
     function renderCurrentChart() {
-        const chartType = $('input[name="chart-type"]:checked').val();
-        $('#time-window-control').toggle(chartType !== 'funnel');
-        $('#action-control').toggle(chartType === 'timeseries');
         if (!currentStats) return;
-        if (chartType === 'funnel') {
-            renderFunnelChart('chart', currentStats.result, currentStats.action_order);
-        } else if (chartType === 'viewers') {
-            renderTimeSeriesChart('chart', currentStats.unique_viewers, currentStats.result, true);
-        } else {
-            renderTimeSeriesChart('chart', currentStats.time_series, currentStats.result, false, currentStats.action_order);
-        }
+        renderFunnelChart('chart', currentStats.result, currentStats.action_order);
     }
 
     function renderFunnelChart(containerId, resultData, actionOrder) {
@@ -298,69 +246,6 @@ $(document).ready(function () {
         }, { responsive: true });
     }
 
-    function renderTimeSeriesChart(containerId, timeSeriesData, resultData, uniqueViewers = false, actionOrder) {
-        document.getElementById('chart-error').hidden = true;
-        const funnelName = Object.keys(resultData || {})[0] || '';
-        const title = uniqueViewers ? 'Unique Viewers Over Time' : 'Action Counters Over Time';
-        const yTitle = uniqueViewers ? 'Unique viewers' : 'Hits / Count';
-        const actionSelect = document.getElementById('chart-action');
-        const previousAction = actionSelect.value;
-        const actions = actionOrder || Object.keys((resultData || {})[funnelName] || {});
-        actionSelect.replaceChildren(...actions.map(action => new Option(action, action)));
-        if (actions.includes(previousAction)) actionSelect.value = previousAction;
-        const selectedAction = actionSelect.value;
-        timeSeriesData = (timeSeriesData || []).filter(item => uniqueViewers || item.action === selectedAction);
-
-        if (!timeSeriesData || timeSeriesData.length === 0) {
-            Plotly.newPlot(containerId, [], {
-                template: plotTheme,
-                title: funnelName ? `❖ ${title} (${funnelName})` : `❖ ${title}`,
-                annotations: [{
-                    text: uniqueViewers ? '❖ No viewers recorded yet.' : '❖ No action counters recorded yet.',
-                    xref: 'paper',
-                    yref: 'paper',
-                    showarrow: false,
-                    font: { size: 16, color: '#586e75' }
-                }],
-                xaxis: { title: 'Created' },
-                yaxis: { title: yTitle, rangemode: 'tozero', dtick: 1 },
-                height: 500,
-                margin: { l: 60, r: 50, t: 60, b: 60 }
-            }, { responsive: true });
-            return;
-        }
-
-        const traces = [{
-            name: uniqueViewers ? 'Unique viewers' : selectedAction,
-            x: timeSeriesData.map(item => item.created),
-            y: timeSeriesData.map(item => item.count),
-            type: 'scatter',
-            mode: 'lines+markers',
-            marker: { size: 8 },
-            line: { shape: 'linear' }
-        }];
-
-        const timestamps = [...new Set(timeSeriesData.map(item => item.created))].sort();
-        const visibleRange = timestamps.length > 30
-            ? [timestamps[timestamps.length - 30], timestamps[timestamps.length - 1]]
-            : undefined;
-
-        Plotly.newPlot(containerId, traces, {
-            template: plotTheme,
-            title: funnelName ? `❖ ${title} (${funnelName})` : `❖ ${title}`,
-            dragmode: 'pan',
-            xaxis: {
-                title: 'Created',
-                type: 'date',
-                range: visibleRange,
-                rangeslider: { visible: true, thickness: 0.15 }
-            },
-            yaxis: { title: yTitle, rangemode: 'tozero', fixedrange: true, tickformat: ',d' },
-            height: 500,
-            margin: { l: 60, r: 50, t: 60, b: 60 }
-        }, { responsive: true, scrollZoom: true });
-    }
-
     function showChartError(message) {
         currentStats = null;
         Plotly.purge('chart');              // cleanly remove Plotly DOM/state
@@ -372,8 +257,7 @@ $(document).ready(function () {
     function fetchStatistics(funnelId) {
         const gen = sessionGen;
         const requestId = ++statisticsRequest;
-        const windowSize = $('#time-window').val();
-        return requestJSON(`/api/funnels/${encodeURIComponent(funnelId)}/statistics/?granularity=${encodeURIComponent(windowSize)}`)
+        return requestJSON(`/api/funnels/${encodeURIComponent(funnelId)}/statistics/`)
             .then(data => {
                 if (gen !== sessionGen || requestId !== statisticsRequest) return;
                 if (!data || !data.result) throw new Error('Unexpected API response');
@@ -386,22 +270,6 @@ $(document).ready(function () {
                 }
             });
     }
-
-    $chartTypes.on('change', function () {
-        try {
-            window.localStorage.setItem(chartViewStorageKey, this.value);
-        } catch (error) {
-            // Keep switching views even when browser storage is unavailable.
-        }
-        renderCurrentChart();
-    });
-
-    $('#chart-action').on('change', renderCurrentChart);
-
-    $('#time-window').on('change', function () {
-        const funnelId = $('#funnel-select').val();
-        if (funnelId) fetchStatistics(funnelId);
-    });
 
     // ---- Cascade selectors ----------------------------------------------
 

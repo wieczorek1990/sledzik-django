@@ -159,10 +159,6 @@ tenant token for the current page. Logout clears the local user token and the
 active browser-session key; it does not revoke the server-side token. The
 dashboard also uses `authorization` on the same origin.
 
-Unique-viewer statistics count distinct user IDs per time window. Reusing the
-saved user token preserves that identity; a new browser, cleared storage, or a
-new anonymous session can count as another viewer.
-
 ## Hosting and troubleshooting
 
 The sample's AJAX URLs resolve relative to the page's origin. The extension's

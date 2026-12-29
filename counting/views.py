@@ -4,25 +4,7 @@ from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import (
-    BigIntegerField,
-    Count,
-    DateTimeField,
-    DurationField,
-    ExpressionWrapper,
-    F,
-    Value,
-)
-from django.db.models.functions import (
-    Cast,
-    ExtractMinute,
-    ExtractSecond,
-    Floor,
-    TruncDay,
-    TruncHour,
-    TruncMonth,
-    TruncYear,
-)
+from django.db.models import Count
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, render
 from django.template.loader import render_to_string
@@ -220,82 +202,11 @@ class FunnelStatisticsView(views.APIView):
         )
         funnel_actions_dictionary = {a.name: a.n for a in funnel_actions}
 
-        granularity = request.query_params.get("granularity", "1min")
-        fixed_windows = {
-            "30min": 1800,
-            "15min": 900,
-            "5min": 300,
-            "1min": 60,
-            "12sec": 12,
-        }
-        calendar_windows = {
-            "hour": TruncHour,
-            "day": TruncDay,
-            "month": TruncMonth,
-            "year": TruncYear,
-        }
-        if granularity in calendar_windows:
-            trunc_fn = calendar_windows[granularity]("created")
-        elif granularity in fixed_windows:
-            seconds = fixed_windows[granularity]
-            elapsed = ExtractMinute("created") * 60 + ExtractSecond("created")
-            offset = ExpressionWrapper(
-                Cast(
-                    Floor(elapsed / Value(float(seconds))) * Value(seconds * 1_000_000),
-                    output_field=BigIntegerField(),
-                ),
-                output_field=DurationField(),
-            )
-            trunc_fn = ExpressionWrapper(
-                TruncHour("created") + offset, output_field=DateTimeField()
-            )
-        elif granularity == "created":
-            trunc_fn = F("created")
-        else:
-            return response.Response(
-                {
-                    "granularity": "Choose created, 12sec, 1min, 5min, 15min, 30min, hour, day, month, or year."
-                },
-                status=400,
-            )
-
-        grouping = ["period", "action__name"]
-
-        counters = models.ActionCounter.objects.filter(
-            action__funnel=funnel,
-            action__funnel__project__tenant__owners=request.user,
-        ).annotate(period=trunc_fn)
-        time_series_qs = (
-            counters.values(*grouping).annotate(count=Count("id")).order_by(*grouping)
-        )
-
-        def format_created(entry):
-            period = entry["period"]
-            return period.isoformat() if period is not None else None
-
-        time_series = [
-            {
-                "created": format_created(entry),
-                "action": entry["action__name"],
-                "count": entry["count"],
-            }
-            for entry in time_series_qs
-        ]
-        viewer_grouping = [key for key in grouping if key != "action__name"]
-        unique_viewers = [
-            {"created": format_created(entry), "count": entry["count"]}
-            for entry in counters.values(*viewer_grouping)
-            .annotate(count=Count("user_id", distinct=True))
-            .order_by(*viewer_grouping)
-        ]
-
         return response.Response(
             {
                 "success": "ok",
                 "result": {funnel.name: funnel_actions_dictionary},
                 "action_order": [a.name for a in funnel_actions],
-                "time_series": time_series,
-                "unique_viewers": unique_viewers,
             }
         )
 

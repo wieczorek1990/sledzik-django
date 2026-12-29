@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -454,20 +454,22 @@ class AuthAndActionsCounterTest(TestCase):
         # Anonymous user should be able to access the main page
         resp_anon = self.client.get("/")
         self.assertEqual(resp_anon.status_code, 200)
-        self.assertIn(b"Action Counters Over Time", resp_anon.content)
+        self.assertIn(b"Actions Funnel", resp_anon.content)
+        self.assertNotIn(b"Action Counters Over Time", resp_anon.content)
+        self.assertNotIn(b"Unique Viewers Over Time", resp_anon.content)
         self.assertIn(b'id="chart-section"', resp_anon.content)
 
         # Authenticated non-staff user should also access the main page
         self.client.force_login(self.user)
         resp_user = self.client.get("/")
         self.assertEqual(resp_user.status_code, 200)
-        self.assertIn(b"Action Counters Over Time", resp_user.content)
+        self.assertIn(b"Actions Funnel", resp_user.content)
 
         # Staff user should also access the main page
         self.client.force_login(self.staff_user)
         resp_staff = self.client.get("/")
         self.assertEqual(resp_staff.status_code, 200)
-        self.assertIn(b"Action Counters Over Time", resp_staff.content)
+        self.assertIn(b"Actions Funnel", resp_staff.content)
 
         resp_links = self.client.get(reverse("links"))
         self.assertEqual(resp_links.status_code, 200)
@@ -478,247 +480,50 @@ class AuthAndActionsCounterTest(TestCase):
         self.assertIn(reverse("sample").encode(), resp_links.content)
         self.assertIn(reverse("home").encode(), resp_links.content)
 
-    def test_funnel_statistics_empty_time_series(self):
+    def test_funnel_statistics_returns_empty_funnel_counts(self):
         url = f"/api/funnels/{self.funnel.pk}/statistics/"
         response = self.client.get(
             url,
-            HTTP_AUTHORIZATION=f"Token {self.token.key}",
-        )
-        self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertEqual(data["success"], "ok")
-        self.assertEqual(data["result"], {"Funnel 1": {"ready": 0}})
-        self.assertEqual(data["time_series"], [])
-        self.assertEqual(data["unique_viewers"], [])
-
-    def test_funnel_statistics_with_time_series(self):
-        action2 = models.Action.objects.create(name="email", funnel=self.funnel)
-        create_action_counter(action=self.action, user=self.user)
-        create_action_counter(action=self.action, user=self.user)
-        create_action_counter(action=action2, user=self.user)
-
-        url = f"/api/funnels/{self.funnel.pk}/statistics/?granularity=day"
-        response = self.client.get(
-            url,
-            HTTP_AUTHORIZATION=f"Token {self.token.key}",
-        )
-        self.assertEqual(response.status_code, 200)
-        data = response.json()
-        self.assertEqual(data["success"], "ok")
-        self.assertEqual(data["result"], {"Funnel 1": {"ready": 2, "email": 1}})
-        self.assertEqual(len(data["time_series"]), 2)
-
-        # verify time_series entries
-        ready_entry = next(
-            item for item in data["time_series"] if item["action"] == "ready"
-        )
-        self.assertEqual(ready_entry["count"], 2)
-        self.assertIsNotNone(ready_entry["created"])
-
-        email_entry = next(
-            item for item in data["time_series"] if item["action"] == "email"
-        )
-        self.assertEqual(email_entry["count"], 1)
-        self.assertIsNotNone(email_entry["created"])
-
-    def test_statistics_exact_created_timestamp(self):
-        for microsecond in [123456, 123457]:
-            timestamp = datetime(2026, 10, 30, 12, microsecond=microsecond, tzinfo=UTC)
-            with patch("django.utils.timezone.now", return_value=timestamp):
-                create_action_counter(action=self.action, user=self.user)
-        response = self.client.get(
-            f"/api/funnels/{self.funnel.pk}/statistics/?granularity=created",
             HTTP_AUTHORIZATION=f"Token {self.token.key}",
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            response.json()["time_series"],
-            [
-                {
-                    "created": "2026-10-30T12:00:00.123456+00:00",
-                    "action": "ready",
-                    "count": 1,
-                },
-                {
-                    "created": "2026-10-30T12:00:00.123457+00:00",
-                    "action": "ready",
-                    "count": 1,
-                },
-            ],
+            response.json(),
+            {
+                "success": "ok",
+                "result": {"Funnel 1": {"ready": 0}},
+                "action_order": ["ready"],
+            },
         )
 
-    def test_statistics_groups_by_bucket_and_action(self):
-        action2 = models.Action.objects.create(name="email", funnel=self.funnel)
-        samples = [
-            (self.action, datetime(2026, 10, 30, 12, 10, tzinfo=UTC)),
-            (self.action, datetime(2026, 10, 30, 12, 20, tzinfo=UTC)),
-            (self.action, datetime(2026, 10, 30, 13, 10, tzinfo=UTC)),
-            (self.action, datetime(2026, 10, 31, 12, tzinfo=UTC)),
-            (action2, datetime(2026, 10, 30, 12, tzinfo=UTC)),
-        ]
-        for action, created in samples:
-            counter = create_action_counter(action=action, user=self.user)
-            models.ActionCounter.objects.filter(pk=counter.pk).update(created=created)
+    def test_funnel_statistics_returns_action_counts_and_order(self):
+        action2 = models.Action.objects.create(
+            name="email", funnel=self.funnel, order=1
+        )
+        create_action_counter(action=self.action, user=self.user)
+        create_action_counter(action=self.action, user=self.user)
+        create_action_counter(action=action2, user=self.user)
 
-        url = f"/api/funnels/{self.funnel.pk}/statistics/"
-        for query, expected in [
-            (
-                "",
-                [
-                    ("2026-10-30T12:00:00+00:00", "email", 1),
-                    ("2026-10-30T12:10:00+00:00", "ready", 1),
-                    ("2026-10-30T12:20:00+00:00", "ready", 1),
-                    ("2026-10-30T13:10:00+00:00", "ready", 1),
-                    ("2026-10-31T12:00:00+00:00", "ready", 1),
-                ],
-            ),
-            (
-                "?granularity=day",
-                [
-                    ("2026-10-30T00:00:00+00:00", "email", 1),
-                    ("2026-10-30T00:00:00+00:00", "ready", 3),
-                    ("2026-10-31T00:00:00+00:00", "ready", 1),
-                ],
-            ),
-            (
-                "?granularity=hour",
-                [
-                    ("2026-10-30T12:00:00+00:00", "email", 1),
-                    ("2026-10-30T12:00:00+00:00", "ready", 2),
-                    ("2026-10-30T13:00:00+00:00", "ready", 1),
-                    ("2026-10-31T12:00:00+00:00", "ready", 1),
-                ],
-            ),
-            (
-                "?granularity=month",
-                [
-                    ("2026-10-01T00:00:00+00:00", "email", 1),
-                    ("2026-10-01T00:00:00+00:00", "ready", 4),
-                ],
-            ),
-        ]:
-            with self.subTest(query=query):
-                response = self.client.get(
-                    url + query, HTTP_AUTHORIZATION=f"Token {self.token.key}"
-                )
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(
-                    response.json()["time_series"],
-                    [
-                        {"created": created, "action": action, "count": count}
-                        for created, action, count in expected
-                    ],
-                )
+        response = self.client.get(
+            f"/api/funnels/{self.funnel.pk}/statistics/",
+            HTTP_AUTHORIZATION=f"Token {self.token.key}",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "success": "ok",
+                "result": {"Funnel 1": {"ready": 2, "email": 1}},
+                "action_order": ["ready", "email"],
+            },
+        )
 
     def test_funnel_statistics_unauthenticated(self):
         url = f"/api/funnels/{self.funnel.pk}/statistics/"
         response = self.client.get(url)
         self.assertEqual(response.status_code, 401)
 
-    def test_statistics_calendar_windows(self):
-        for created in [
-            datetime(2025, 12, 31, 23, 59, 59, tzinfo=UTC),
-            datetime(2026, 1, 1, tzinfo=UTC),
-            datetime(2026, 1, 31, 23, 59, 59, tzinfo=UTC),
-            datetime(2026, 2, 1, tzinfo=UTC),
-        ]:
-            counter = create_action_counter(action=self.action, user=self.user)
-            models.ActionCounter.objects.filter(pk=counter.pk).update(created=created)
-        for granularity, expected in [
-            ("year", [("2025-01-01", 1), ("2026-01-01", 3)]),
-            ("month", [("2025-12-01", 1), ("2026-01-01", 2), ("2026-02-01", 1)]),
-            (
-                "day",
-                [
-                    ("2025-12-31", 1),
-                    ("2026-01-01", 1),
-                    ("2026-01-31", 1),
-                    ("2026-02-01", 1),
-                ],
-            ),
-        ]:
-            with self.subTest(granularity=granularity):
-                result = self.client.get(
-                    f"/api/funnels/{self.funnel.pk}/statistics/?granularity={granularity}",
-                    HTTP_AUTHORIZATION=f"Token {self.token.key}",
-                )
-                self.assertEqual(result.status_code, 200)
-                self.assertEqual(
-                    result.json()["time_series"],
-                    [
-                        {
-                            "created": f"{day}T00:00:00+00:00",
-                            "action": "ready",
-                            "count": count,
-                        }
-                        for day, count in expected
-                    ],
-                )
-
-    def test_statistics_short_window_boundaries(self):
-        start = datetime(2026, 10, 30, 12, tzinfo=UTC)
-        for granularity, seconds in [
-            ("hour", 3600),
-            ("30min", 1800),
-            ("15min", 900),
-            ("5min", 300),
-            ("1min", 60),
-            ("12sec", 12),
-        ]:
-            with self.subTest(granularity=granularity):
-                models.ActionCounter.objects.all().delete()
-                end = start + timedelta(seconds=seconds)
-                for created in [start, end - timedelta(microseconds=1), end]:
-                    counter = create_action_counter(action=self.action, user=self.user)
-                    models.ActionCounter.objects.filter(pk=counter.pk).update(
-                        created=created
-                    )
-                result = self.client.get(
-                    f"/api/funnels/{self.funnel.pk}/statistics/?granularity={granularity}",
-                    HTTP_AUTHORIZATION=f"Token {self.token.key}",
-                )
-                self.assertEqual(result.status_code, 200)
-                self.assertEqual(
-                    result.json()["time_series"],
-                    [
-                        {"created": start.isoformat(), "action": "ready", "count": 2},
-                        {"created": end.isoformat(), "action": "ready", "count": 1},
-                    ],
-                )
-
-    def test_unique_viewers_deduplicates_users_across_actions_per_window(self):
-        action2 = models.Action.objects.create(name="email", funnel=self.funnel)
-        other_user = User.objects.create_user(username="viewer")
-        start = datetime(2026, 10, 30, 12, tzinfo=UTC)
-        for user, action, created in [
-            (self.user, self.action, start),
-            (self.user, self.action, start + timedelta(seconds=1)),
-            (self.user, action2, start + timedelta(seconds=2)),
-            (other_user, action2, start + timedelta(seconds=3)),
-            (self.user, self.action, start + timedelta(minutes=1)),
-        ]:
-            counter = create_action_counter(action=action, user=user)
-            models.ActionCounter.objects.filter(pk=counter.pk).update(created=created)
-        other_funnel = models.Funnel.objects.create(name="Other", project=self.project)
-        other_action = models.Action.objects.create(name="other", funnel=other_funnel)
-        other_counter = create_action_counter(
-            action=other_action, user=self.staff_user
-        )
-        models.ActionCounter.objects.filter(pk=other_counter.pk).update(created=start)
-        result = self.client.get(
-            f"/api/funnels/{self.funnel.pk}/statistics/",
-            HTTP_AUTHORIZATION=f"Token {self.token.key}",
-        )
-        self.assertEqual(result.status_code, 200)
-        self.assertEqual(
-            result.json()["unique_viewers"],
-            [
-                {"created": start.isoformat(), "count": 2},
-                {"created": (start + timedelta(minutes=1)).isoformat(), "count": 1},
-            ],
-        )
-
-    def test_unique_viewers_requires_funnel_ownership(self):
+    def test_funnel_statistics_requires_funnel_ownership(self):
         token = Token.objects.create(user=self.staff_user)
         result = self.client.get(
             f"/api/funnels/{self.funnel.pk}/statistics/",
@@ -812,8 +617,14 @@ class AuthAndActionsCounterTest(TestCase):
                 f"/api/funnels/{self.funnel.pk}/statistics/", **headers
             )
             self.assertEqual(stats.status_code, 200)
-            self.assertEqual(stats.json()["result"], {"Funnel 1": {"ready": 1}})
-            self.assertEqual(stats.json()["time_series"][0]["count"], 1)
+            self.assertEqual(
+                stats.json(),
+                {
+                    "success": "ok",
+                    "result": {"Funnel 1": {"ready": 1}},
+                    "action_order": ["ready"],
+                },
+            )
             project = self.client.post(
                 "/api/projects/",
                 {"name": f"Shared {user.pk}", "tenant": self.tenant.pk},
